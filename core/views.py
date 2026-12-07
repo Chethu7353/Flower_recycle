@@ -1,3 +1,4 @@
+import logging
 from datetime import date
 from decimal import Decimal
 from django.contrib import messages
@@ -7,6 +8,8 @@ from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+
+from .cache import WELCOME_METRICS_CACHE_KEY, safe_cache_get, safe_cache_set
 
 from .forms import (
     AdminTempleForm,
@@ -31,6 +34,9 @@ from .permissions import (
 )
 
 
+cache_logger = logging.getLogger("core.cache")
+
+
 # ==========================================
 # 1. PUBLIC WELCOME & AUTHENTICATION VIEWS
 # ==========================================
@@ -40,21 +46,32 @@ def welcome(request):
     if request.user.is_authenticated:
         return redirect(get_role_dashboard_url(request.user))
 
-    # Public aggregate metrics for display
-    total_temples = Temple.objects.count() or 5
-    total_collections = CollectionRecord.objects.count() or Collection.objects.count() or 12
-    total_weight = (
-        CollectionRecord.objects.aggregate(total=Sum("collected_weight"))["total"]
-        or Collection.objects.aggregate(total=Sum("quantity"))["total"]
-        or 1250
-    )
+    # Public aggregate metrics for display (cached in Redis for anonymous traffic)
+    context, cache_available = safe_cache_get(WELCOME_METRICS_CACHE_KEY)
+    if context is not None:
+        cache_status = "HIT"
+        cache_logger.info("Cache HIT: %s", WELCOME_METRICS_CACHE_KEY)
+    else:
+        cache_status = "MISS" if cache_available else "BYPASS"
+        cache_logger.info("Cache %s: %s", cache_status, WELCOME_METRICS_CACHE_KEY)
+        total_temples = Temple.objects.count() or 5
+        total_collections = CollectionRecord.objects.count() or Collection.objects.count() or 12
+        total_weight = (
+            CollectionRecord.objects.aggregate(total=Sum("collected_weight"))["total"]
+            or Collection.objects.aggregate(total=Sum("quantity"))["total"]
+            or 1250
+        )
+        context = {
+            "total_temples": total_temples,
+            "total_collections": total_collections,
+            "total_weight_kg": round(float(total_weight), 1),
+        }
+        if cache_available:
+            safe_cache_set(WELCOME_METRICS_CACHE_KEY, context)
 
-    context = {
-        "total_temples": total_temples,
-        "total_collections": total_collections,
-        "total_weight_kg": round(float(total_weight), 1),
-    }
-    return render(request, "welcome.html", context)
+    response = render(request, "welcome.html", context)
+    response["X-Cache"] = cache_status
+    return response
 
 
 def role_login(request, role=None):

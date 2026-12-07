@@ -287,12 +287,64 @@ EMAIL_BACKEND = os.getenv(
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+
+# --------------------------------------------------
+# REDIS CACHE CONFIGURATION
+# --------------------------------------------------
+
+REDIS_ENABLED = os.getenv("REDIS_ENABLED", "True").lower() == "true"
+REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/1").strip()
+
+try:
+    CACHE_TTL = int(os.getenv("CACHE_TTL", "300"))
+except ValueError as exc:
+    raise ImproperlyConfigured("CACHE_TTL environment variable must be an integer.") from exc
+
+if CACHE_TTL <= 0:
+    raise ImproperlyConfigured("CACHE_TTL must be a positive integer.")
+
+if REDIS_ENABLED:
+    if not REDIS_URL.startswith(("redis://", "rediss://", "unix://")):
+        raise ImproperlyConfigured(
+            "REDIS_URL must start with 'redis://', 'rediss://', or 'unix://'."
+        )
+    CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": REDIS_URL,
+            "KEY_PREFIX": os.getenv("CACHE_KEY_PREFIX", "pushparecycle"),
+            "TIMEOUT": CACHE_TTL,
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "SOCKET_CONNECT_TIMEOUT": int(os.getenv("REDIS_CONNECT_TIMEOUT", "2")),
+                "SOCKET_TIMEOUT": int(os.getenv("REDIS_SOCKET_TIMEOUT", "2")),
+                "IGNORE_EXCEPTIONS": False,
+            },
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "pushparecycle-local-cache",
+            "TIMEOUT": CACHE_TTL,
+        }
+    }
+
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "[{asctime}] {levelname} {name}: {message}",
+            "style": "{",
+        },
+    },
     "handlers": {
         "console": {
             "class": "logging.StreamHandler",
+            "formatter": "standard",
         },
     },
     "loggers": {
@@ -304,6 +356,16 @@ LOGGING = {
         "django.request": {
             "handlers": ["console"],
             "level": "ERROR",
+            "propagate": False,
+        },
+        "core.cache": {
+            "handlers": ["console"],
+            "level": os.getenv("CACHE_LOG_LEVEL", "INFO" if DEBUG else "WARNING"),
+            "propagate": False,
+        },
+        "django_redis": {
+            "handlers": ["console"],
+            "level": "WARNING",
             "propagate": False,
         },
     },

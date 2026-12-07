@@ -1,3 +1,5 @@
+import logging
+
 from django.db.models import Sum
 from django.db.models.functions import TruncMonth
 from rest_framework import generics, status, viewsets
@@ -5,6 +7,13 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
+
+from .cache import (
+    build_temple_detail_cache_key,
+    build_temple_list_cache_key,
+    safe_cache_get,
+    safe_cache_set,
+)
 
 from .models import (
     Collection,
@@ -54,12 +63,43 @@ class LogoutAPIView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+cache_logger = logging.getLogger("core.cache")
+
+
 class TempleViewSet(viewsets.ModelViewSet):
     serializer_class = TempleSerializer
     permission_classes = [IsAdminOrReadOnly]
     queryset = Temple.objects.select_related("owner")
     filterset_fields = ["city", "state"]
     search_fields = ["name", "city", "state", "contact_person"]
+
+    def _cached_response(self, cache_key, fetch_fn):
+        cached_data, cache_available = safe_cache_get(cache_key)
+        if cached_data is not None:
+            cache_logger.info("Cache HIT: %s", cache_key)
+            response = Response(cached_data)
+            response["X-Cache"] = "HIT"
+            return response
+
+        cache_logger.info("Cache %s: %s", "MISS" if cache_available else "BYPASS", cache_key)
+        response = fetch_fn()
+        if response.status_code == status.HTTP_200_OK and cache_available:
+            safe_cache_set(cache_key, response.data)
+        response["X-Cache"] = "MISS" if cache_available else "BYPASS"
+        return response
+
+    def list(self, request, *args, **kwargs):
+        cache_key = build_temple_list_cache_key(request.query_params)
+        return self._cached_response(
+            cache_key, lambda: super(TempleViewSet, self).list(request, *args, **kwargs)
+        )
+
+    def retrieve(self, request, *args, **kwargs):
+        pk = kwargs.get(self.lookup_url_kwarg or self.lookup_field)
+        cache_key = build_temple_detail_cache_key(pk)
+        return self._cached_response(
+            cache_key, lambda: super(TempleViewSet, self).retrieve(request, *args, **kwargs)
+        )
 
 
 class FlowerViewSet(viewsets.ModelViewSet):
