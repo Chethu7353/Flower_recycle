@@ -1,4 +1,3 @@
-HEAD
 # PushpaRecycle
 
 Production-ready Django 5 + DRF web application for recycling temple flower waste into organic fertilizer.
@@ -86,6 +85,22 @@ POSTGRES_USER=postgres
 POSTGRES_PASSWORD=postgres
 POSTGRES_HOST=localhost
 POSTGRES_PORT=5432
+```
+
+## Redis Caching
+
+The project supports Redis read-through caching via `django-redis` (with safe fallback to the database if Redis is unavailable):
+
+```env
+REDIS_ENABLED=True
+REDIS_URL=redis://127.0.0.1:6379/1
+CACHE_TTL=300
+```
+
+Run tests (including Redis caching & invalidation checks):
+
+```bash
+python manage.py test core
 ```
 
 ## Google OAuth
