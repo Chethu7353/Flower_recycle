@@ -42,11 +42,7 @@ SIP_website/
     temples/
     base.html
     home.html
-  static/
-    css/style.css
-    js/app.js
-  media/
-```
+ .....
 
 ## Setup
 
